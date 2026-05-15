@@ -1,0 +1,24 @@
+modules:
+  jira:issuePanel:
+    - key: forge-kvs-user-settings-hello-world-issue-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Cài đặt Cá nhân
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  function:
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/273bdb84-b7c4-4b49-9c96-b19b2ebef64e
+permissions:
+  scopes:
+    - storage:app
