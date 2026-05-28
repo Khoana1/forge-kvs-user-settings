@@ -12,58 +12,66 @@ import ForgeReconciler, {
   Spinner,
   Stack,
   Text,
-  Textfield,
   useProductContext,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
-const LANG_OPTIONS = [
+const THEME_OPTIONS = [
+  { label: 'Light', value: 'light' },
+  { label: 'Dark', value: 'dark' },
+];
+
+const LOCALE_OPTIONS = [
   { label: 'Tiếng Việt', value: 'vi' },
   { label: 'English', value: 'en' },
 ];
 
-const DEFAULT_SETTINGS = {
-  language: 'vi',
+const DEFAULT_PREFS = {
+  theme: 'light',
   showAvatar: true,
-  itemsPerPage: 25,
-};
-
-const mergeSettings = (raw) => {
-  const n = Number(raw?.itemsPerPage);
-  return {
-    language: LANG_OPTIONS.some((o) => o.value === raw?.language)
-      ? raw.language
-      : DEFAULT_SETTINGS.language,
-    showAvatar:
-      typeof raw?.showAvatar === 'boolean' ? raw.showAvatar : DEFAULT_SETTINGS.showAvatar,
-    itemsPerPage:
-      Number.isInteger(n) && n >= 1 && n <= 100 ? n : DEFAULT_SETTINGS.itemsPerPage,
-  };
+  locale: 'vi',
+  notifications: true,
+  version: 2,
 };
 
 const App = () => {
   const context = useProductContext();
   const accountId = context?.accountId;
 
-  const [language, setLanguage] = useState(DEFAULT_SETTINGS.language);
-  const [showAvatar, setShowAvatar] = useState(DEFAULT_SETTINGS.showAvatar);
-  const [itemsPerPage, setItemsPerPage] = useState(String(DEFAULT_SETTINGS.itemsPerPage));
+  const [theme, setTheme] = useState(DEFAULT_PREFS.theme);
+  const [showAvatar, setShowAvatar] = useState(DEFAULT_PREFS.showAvatar);
+  const [locale, setLocale] = useState(DEFAULT_PREFS.locale);
+  const [notifications, setNotifications] = useState(DEFAULT_PREFS.notifications);
+  const [version, setVersion] = useState(DEFAULT_PREFS.version);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [savedAt, setSavedAt] = useState(null);
+  const [info, setInfo] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [seeding, setSeeding] = useState(false);
   const [resetting, setResetting] = useState(false);
+
+  const applyPrefs = (prefs) => {
+    setTheme(prefs?.theme ?? DEFAULT_PREFS.theme);
+    setShowAvatar(
+      typeof prefs?.showAvatar === 'boolean' ? prefs.showAvatar : DEFAULT_PREFS.showAvatar,
+    );
+    setLocale(prefs?.locale ?? DEFAULT_PREFS.locale);
+    setNotifications(
+      typeof prefs?.notifications === 'boolean'
+        ? prefs.notifications
+        : DEFAULT_PREFS.notifications,
+    );
+    setVersion(prefs?.version ?? DEFAULT_PREFS.version);
+  };
 
   const load = useCallback(async () => {
     if (!accountId) return;
     setLoading(true);
     setError(null);
+    setInfo(null);
     try {
-      const result = await invoke('getUserSettings', { accountId });
-      const merged = mergeSettings(result?.settings);
-      setLanguage(merged.language);
-      setShowAvatar(merged.showAvatar);
-      setItemsPerPage(String(merged.itemsPerPage));
+      const prefs = await invoke('getUserPrefs');
+      applyPrefs(prefs);
     } catch (e) {
       setError(e?.message ?? 'Không tải được cài đặt.');
     } finally {
@@ -76,23 +84,18 @@ const App = () => {
   }, [accountId, load]);
 
   const handleSave = async () => {
-    if (!accountId) return;
-    const n = parseInt(String(itemsPerPage).trim(), 10);
-    if (!Number.isInteger(n) || n < 1 || n > 100) {
-      setError('Số items/trang phải là số nguyên từ 1 đến 100.');
-      return;
-    }
     setError(null);
+    setInfo(null);
     setSaving(true);
     try {
-      const { savedAt: at } = await invoke('saveUserSettings', {
-        accountId,
-        language,
+      const { prefs } = await invoke('saveUserPrefs', {
+        theme,
         showAvatar,
-        itemsPerPage: n,
+        locale,
+        notifications,
       });
-      setSavedAt(at);
-      await load();
+      applyPrefs(prefs);
+      setInfo('Đã lưu v2. Data cũ (theme, showAvatar) được giữ nguyên.');
     } catch (e) {
       setError(e?.message ?? 'Không lưu được.');
     } finally {
@@ -100,16 +103,32 @@ const App = () => {
     }
   };
 
+  const handleSeedV1 = async () => {
+    setError(null);
+    setInfo(null);
+    setSeeding(true);
+    try {
+      await invoke('seedV1UserPrefs');
+      const prefs = await invoke('getUserPrefs');
+      applyPrefs(prefs);
+      setInfo(
+        'Đã seed v1 { theme: dark, showAvatar: true }. getUserPrefs trả về v2 với locale/notifications mặc định.',
+      );
+    } catch (e) {
+      setError(e?.message ?? 'Không seed được v1 data.');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
   const handleReset = async () => {
-    if (!accountId) return;
     setResetting(true);
     setError(null);
+    setInfo(null);
     try {
-      await invoke('deleteUserSettings', { accountId });
-      setLanguage(DEFAULT_SETTINGS.language);
-      setShowAvatar(DEFAULT_SETTINGS.showAvatar);
-      setItemsPerPage(String(DEFAULT_SETTINGS.itemsPerPage));
-      setSavedAt(null);
+      await invoke('deleteUserPrefs');
+      applyPrefs(DEFAULT_PREFS);
+      setInfo('Đã xóa prefs trong storage.');
     } catch (e) {
       setError(e?.message ?? 'Không reset được.');
     } finally {
@@ -125,13 +144,14 @@ const App = () => {
     return <Spinner size="medium" label="Đang tải cài đặt..." />;
   }
 
-  const langValue = LANG_OPTIONS.find((o) => o.value === language) ?? LANG_OPTIONS[0];
+  const themeValue = THEME_OPTIONS.find((o) => o.value === theme) ?? THEME_OPTIONS[0];
+  const localeValue = LOCALE_OPTIONS.find((o) => o.value === locale) ?? LOCALE_OPTIONS[0];
 
   return (
     <Stack space="space.200">
-      <Heading as="h3">Cài đặt Cá nhân</Heading>
+      <Heading as="h3">User Preferences (v1 → v2 migration)</Heading>
       <Text size="small" color="color.text.subtle">
-        {`Mỗi người dùng một bản ghi KVS; key hiện tại: user-settings:${accountId}`}
+        {`Key: user-pref:${accountId} | version hiện tại: ${version}`}
       </Text>
 
       {error ? (
@@ -140,15 +160,9 @@ const App = () => {
         </SectionMessage>
       ) : null}
 
-      {savedAt ? (
-        <SectionMessage appearance="success" title="Đã lưu">
-          <Text>
-            Đã lưu lúc{' '}
-            {new Date(savedAt).toLocaleString('vi-VN', {
-              dateStyle: 'medium',
-              timeStyle: 'short',
-            })}
-          </Text>
+      {info ? (
+        <SectionMessage appearance="information" title="Kết quả test">
+          <Text>{info}</Text>
         </SectionMessage>
       ) : null}
 
@@ -157,35 +171,40 @@ const App = () => {
           <FormSection>
             <Stack space="space.150">
               <Stack space="space.050">
-                <Label labelFor="user-settings-language">Ngôn ngữ ưa thích</Label>
+                <Label labelFor="prefs-theme">Theme</Label>
                 <Select
-                  id="user-settings-language"
-                  name="language"
-                  options={LANG_OPTIONS}
-                  value={langValue}
-                  onChange={(opt) => setLanguage(opt?.value ?? DEFAULT_SETTINGS.language)}
+                  id="prefs-theme"
+                  name="theme"
+                  options={THEME_OPTIONS}
+                  value={themeValue}
+                  onChange={(opt) => setTheme(opt?.value ?? DEFAULT_PREFS.theme)}
                 />
               </Stack>
 
               <Checkbox
-                label="Hiển thị avatar"
+                label="Hiển thị avatar (showAvatar)"
                 value="showAvatar"
                 isChecked={showAvatar}
                 onChange={({ isChecked }) => setShowAvatar(isChecked)}
               />
 
               <Stack space="space.050">
-                <Label labelFor="user-settings-items">Số items/trang</Label>
-                <Textfield
-                  id="user-settings-items"
-                  name="itemsPerPage"
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={itemsPerPage}
-                  onChange={(e) => setItemsPerPage(String(e.target.value ?? ''))}
+                <Label labelFor="prefs-locale">Locale</Label>
+                <Select
+                  id="prefs-locale"
+                  name="locale"
+                  options={LOCALE_OPTIONS}
+                  value={localeValue}
+                  onChange={(opt) => setLocale(opt?.value ?? DEFAULT_PREFS.locale)}
                 />
               </Stack>
+
+              <Checkbox
+                label="Bật thông báo (notifications)"
+                value="notifications"
+                isChecked={notifications}
+                onChange={({ isChecked }) => setNotifications(isChecked)}
+              />
             </Stack>
           </FormSection>
 
@@ -194,19 +213,28 @@ const App = () => {
               <Button
                 type="submit"
                 appearance="primary"
-                isDisabled={saving || resetting}
+                isDisabled={saving || seeding || resetting}
                 isLoading={saving}
               >
-                Lưu
+                Lưu v2 (saveUserPrefs)
+              </Button>
+              <Button
+                type="button"
+                appearance="default"
+                onClick={handleSeedV1}
+                isDisabled={saving || seeding || resetting}
+                isLoading={seeding}
+              >
+                Test: Seed v1 data
               </Button>
               <Button
                 type="button"
                 appearance="subtle"
                 onClick={handleReset}
-                isDisabled={saving || resetting}
+                isDisabled={saving || seeding || resetting}
                 isLoading={resetting}
               >
-                Reset về mặc định
+                Xóa prefs
               </Button>
             </Stack>
           </FormFooter>
